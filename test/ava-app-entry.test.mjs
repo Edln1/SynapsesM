@@ -660,7 +660,6 @@ test('the real chat opener avoids automatic app keyboard focus while preserving 
       bridge: { uiKey: () => 'same', verify: async () => {}, current: () => null, invalidate() {} },
       state: { owner: null }, input: { focus: () => { focuses++; } }, current: () => ({}), homeView: false,
       mobileFocusMode() {}, notify() {}, ownerChanged() {}, createThread() {}, render() {}, syncTasks() {}, rememberDraft() {}, closeHistory() {},
-      refreshModels() {}, leaveModelPreview() {},
       requestAnimationFrame: callback => callback()
     });
     vm.runInContext(focusHelper[0] + '\n' + homeHelper[0] + '\n' + opener[0], context); await window.avaCompanionChatOpen(options); return focuses;

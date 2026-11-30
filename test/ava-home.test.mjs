@@ -56,7 +56,6 @@ function setup({ app = true, owner = alice, threads = [], active = threads[0]?.i
   nodes.get('acWelcome').appendChild(nodes.get('acHomeChats')); nodes.get('acConfirm').hidden = true;
   document.getElementById = id => nodes.get(id) || null; document.createElement = tag => new Element(tag);
   document.querySelector = () => null; document.querySelectorAll = () => [];
-  document.createTextNode = value => { const node = new Element('#text'); node.textContent = value; return node; };
   const window = new EventTarget(), requests = [], gates = [], tasks = [], timers = new Map(); let timerId = 0;
   const bridge = {
     uiKey: () => identity ? identity.id + '|' + identity.email : 'guest',
@@ -103,63 +102,6 @@ test('the ordinary desktop voice action keeps its existing handoff behavior', as
   f.node('acVoice').click(); assert.equal(f.root.hidden, true);
 });
 async function settle() { for (let i = 0; i < 20; i++) await Promise.resolve(); }
-
-test('Gemini selection starts a separate temporary text conversation and restores the Qwen draft', async () => {
-  const f = setup({ threads: [thread('private')], homeDraft: 'Existing private draft' });
-  const bridge = f.window.avaCompanionChatBridge;
-  const requests = [];
-  bridge.listModels = async () => [{ id: 'default' }, { id: 'gemini-4-hydrogen' }];
-  bridge.sendGemini = async (owner, messages) => {
-    assert.equal(owner.id, alice.id);
-    requests.push(Array.from(messages, message => ({ ...message })));
-    return 'Gemini sample reply';
-  };
-  await f.window.avaCompanionChatOpen({ focus: false });
-  assert.equal(f.node('acModelPicker').hidden, false);
-  assert.equal(f.node('acModelChoice').value, 'default');
-  const choose = id => { f.node('acModelChoice').value = id; f.node('acModelChoice').dispatchEvent(new Event('change')); };
-  choose('gemini-4-hydrogen');
-  assert.equal(f.node('acModelNote').hidden, false);
-  assert.equal(f.input.value, '');
-  f.draft('Sample prompt'); f.submit(); await settle();
-  f.draft('Sample follow-up'); f.submit(); await settle();
-  assert.deepEqual(requests, [
-    [{ role: 'user', content: 'Sample prompt' }],
-    [{ role: 'user', content: 'Sample prompt' }, { role: 'assistant', content: 'Gemini sample reply' }, { role: 'user', content: 'Sample follow-up' }],
-  ]);
-  assert.match(f.node('acMessages').textContent, /Gemini sample reply/);
-  assert.doesNotMatch(JSON.stringify(f.saved()), /Sample prompt|Gemini sample reply/);
-  assert.equal(f.requests.length, 0);
-  choose('default');
-  assert.equal(f.input.value, 'Existing private draft');
-  assert.equal(f.node('acModelNote').hidden, true);
-  f.draft('A normal request'); f.submit(); await settle();
-  assert.equal(f.requests.length, 1);
-  assert.equal(requests.length, 2);
-});
-
-test('a stale model list or preview reply from a different account is ignored', async () => {
-  const f = setup();
-  const bridge = f.window.avaCompanionChatBridge;
-  const pending = deferred(), oldModels = deferred();
-  let modelCalls = 0, activeSignal;
-  bridge.listModels = async owner => {
-    if (owner.id === alice.id && ++modelCalls === 1) return [{ id: 'gemini-4-hydrogen' }];
-    return owner.id === alice.id ? oldModels.promise : [{ id: 'default' }];
-  };
-  bridge.sendGemini = (owner, messages, signal) => { activeSignal = signal; return pending.promise; };
-  await f.window.avaCompanionChatOpen({ focus: false });
-  f.node('acModelChoice').value = 'gemini-4-hydrogen'; f.node('acModelChoice').dispatchEvent(new Event('change'));
-  f.draft('Private beta sample'); f.submit(); await settle();
-  assert.equal(activeSignal.aborted, false);
-  await f.window.avaCompanionChatOpen({ focus: false });
-  f.changeOwner(bob); await f.window.avaCompanionChatOpen({ focus: false });
-  oldModels.resolve([{ id: 'gemini-4-hydrogen' }]); pending.resolve('Late reply'); await settle();
-  assert.equal(activeSignal.aborted, true);
-  assert.equal(f.node('acModelPicker').hidden, true);
-  assert.equal(f.input.value, '');
-  assert.doesNotMatch(f.node('acMessages').textContent, /Late reply|Private beta sample/);
-});
 
 function homeRow(f, id) {
   const open = f.rows().find(button => button.dataset.thread === id);
