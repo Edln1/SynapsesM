@@ -4427,18 +4427,6 @@ html[data-theme="trueblack"] .stream-btn svg rect{
 .qc-icon{font-size:22px;margin-bottom:8px;}
 .qc-title{font-family:'Syne',sans-serif;font-size:13.5px;font-weight:700;margin-bottom:4px;}
 .qc-desc{font-size:12px;color:var(--muted);line-height:1.5;}
-#synChatModels{position:absolute;top:10px;right:48px;z-index:55;color:var(--text,#eee)}
-#synChatModels[hidden],#synChatModelMenu[hidden],#synChatModelTranscript[hidden],#synChatModelRecover[hidden]{display:none!important}
-#synChatModels button,#synChatModelRecover{min-height:34px;border:1px solid transparent;border-radius:8px;padding:5px 10px;background:transparent;color:inherit;font:500 12px 'DM Sans',sans-serif;cursor:pointer}
-#synChatModels button:hover,#synChatModels button:focus-visible,#synChatModels button[aria-pressed="true"],#synChatModelRecover:hover,#synChatModelRecover:focus-visible{background:var(--surface2,#24242b);border-color:var(--border,#ffffff24)}
-#synChatModels #synChatModelToggle{border-color:var(--border,#ffffff24);background:var(--surface,#15151b)}
-#synChatModelMenu{position:absolute;top:calc(100% + 5px);right:0;display:grid;gap:2px;min-width:172px;padding:4px;border:1px solid var(--border,#ffffff24);border-radius:10px;background:var(--surface,#15151b);box-shadow:0 6px 20px #0004}
-#synChatModelMenu button{text-align:left;white-space:nowrap}
-#sec-chat[data-model-preview="true"]>#chatContainer,#sec-chat[data-model-preview="true"]>#chatEmptyState{display:none!important}
-#synChatModelTranscript{padding-top:50px}
-#synChatModelNotice,.syn-chat-model-footer{width:min(768px,calc(100% - 44px));margin:0 auto 12px;color:var(--muted,#aaa);font:400 12px/1.5 'DM Sans',sans-serif}
-.syn-chat-model-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#synChatModelTranscript .message-text p{white-space:pre-wrap;overflow-wrap:anywhere}
 .chat-messages{flex:1;overflow-y:auto;overflow-x:hidden;padding:32px 0;scrollbar-width:none;-ms-overflow-style:none;transition:padding-top .25s ease;overscroll-behavior:contain;}
 #chatContainer::-webkit-scrollbar{width:0;height:0;display:none;}
 
@@ -16147,22 +16135,7 @@ html.synapses-intro-skipped #appSplash{display:none!important;}
     </div>
 
 
-    <div id="synChatModels" hidden>
-      <button type="button" id="synChatModelToggle" aria-expanded="false" aria-controls="synChatModelMenu">Models</button>
-      <div id="synChatModelMenu" role="group" aria-label="Chat models" hidden>
-        <button type="button" id="synChatModelQwen" aria-pressed="true">Qwen</button>
-        <button type="button" id="synChatModelGemini" aria-pressed="false">Gemini 4 Hydrogen</button>
-      </div>
-    </div>
     <div class="chat-messages" id="chatContainer"></div>
-    <div class="chat-messages" id="synChatModelTranscript" aria-label="Gemini preview conversation" hidden>
-      <p id="synChatModelNotice">Use sample prompts only. Google may review them. This preview clears when you switch models.</p>
-      <div id="synChatModelMessages"></div>
-      <div class="syn-chat-model-footer">
-        <span id="synChatModelStatus" role="status" aria-live="polite"></span>
-        <button type="button" id="synChatModelRecover" hidden>Use prompt in Qwen</button>
-      </div>
-    </div>
     <div class="input-area">
       <div id="chatAttachPreview" style="display:none;"></div>
       <div class="input-wrapper">
@@ -16173,7 +16146,7 @@ html.synapses-intro-skipped #appSplash{display:none!important;}
         <button id="chatHistoryBtn" onclick="toggleChatHistoryDropdown()" title="Chat history"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></button>
         <button id="voiceModeBtn" onclick="event.stopPropagation(); (function(){ var es=document.getElementById('chatEmptyState'); var onOrb=es&&!es.classList.contains('hidden'); if(onOrb && _vmSpeaking){ var idx=recentChats.findIndex(function(c){return c.key===activeSession;}); if(idx>=0){ openRecentChat(idx); } else if(recentChats.length>0){ openRecentChat(0); } else { toggleVoiceMode(); } } else { toggleVoiceMode(); } })()" title="Voice mode" style="position:absolute;right:84px;top:0;bottom:0;margin:auto 0;width:26px;height:26px;border-radius:50%;border:1.5px solid rgba(99,102,241,0.4);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.55);transition:opacity .3s,border-color .3s,background .3s,box-shadow .3s;padding:0;opacity:0.6;z-index:10;box-sizing:border-box;transform:none;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button>
         <button id="aiModeToggle" onclick="toggleAiMode()" title="Mode: LLM — pure Groq" style="position:absolute;right:52px;top:0;bottom:0;margin:auto 0;width:26px;height:26px;border-radius:7px;border:1px solid rgba(255,255,255,0.08);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:opacity .2s,border-color .2s;padding:0;opacity:0.45;box-sizing:border-box;transform:none;" onmouseover="this.style.opacity='0.85';this.style.borderColor='rgba(255,255,255,0.3)'" onmouseout="this.style.opacity='0.45';this.style.borderColor='rgba(255,255,255,0.15)'"><svg width="16" height="16" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;flex-shrink:0;"><circle cx="50" cy="50" r="42" stroke="rgba(255,255,255,0.7)" stroke-width="6" fill="none"/><path d="M72 50 A22 22 0 1 1 50 28" stroke="rgba(255,255,255,0.7)" stroke-width="7" stroke-linecap="round" fill="none"/><line x1="50" y1="50" x2="72" y2="50" stroke="rgba(255,255,255,0.7)" stroke-width="7" stroke-linecap="round"/></svg></button>
-        <button class="send-btn" onclick="sendMessage(event)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
+        <button class="send-btn" onclick="sendMessage()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
       </div>
     </div>
   </div>
@@ -30082,7 +30055,6 @@ function _chpRailNewChat(){
  * Inline onclick may pass a MouseEvent as first arg — treat as default (respect pref).
  */
 function newChat(opts){
-  if(window.synMainChatModels)window.synMainChatModels.leave();
   if(!opts || typeof opts !== 'object' || typeof opts.preventDefault === 'function' || opts instanceof Event){
     opts = {};
   }
@@ -45684,8 +45656,7 @@ function _wireBuildVersionsMenu(bar, frame, codeEl){
     openMenu();
   });
 }
-async function sendMessage(event){
-  if(window.synMainChatModels&&window.synMainChatModels.active())return window.synMainChatModels.send(event,pendingAttachments.length);
+async function sendMessage(){
 
   if(typeof _closePlusMenu === 'function') _closePlusMenu();
   var inp=document.getElementById('inputBox'),text=inp.value.trim();
@@ -46721,7 +46692,7 @@ function sendHomeMessage(){
   setView('sec-chat');
   sendMessage();
 }
-function handleKey(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage(e);}}
+function handleKey(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();}}
 function handleHomeKey(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendHomeMessage();}}
 
 function renderRecentChats(){var el=document.getElementById('recentChatsList');if(!recentChats.length){el.innerHTML='<div style="padding:8px 20px;font-size:12px;color:var(--muted);font-style:italic;">No chats yet</div>';return;}el.innerHTML=recentChats.map(function(c,i){var isSaved=savedChats.find(function(s){return s.key===c.key;});var saveColor=isSaved?(isSaved.color||'var(--accent)'):'#6b6b8a';return'<div class="chat-item" onclick="openRecentChat('+i+')"><span class="chat-item-label">'+esc(c.label)+'</span><div class="chat-item-actions" onclick="event.stopPropagation()"><button class="chat-action-btn" onclick="openSaveChatModal(\''+c.key+'\')" title="Save" style="color:'+saveColor+';font-size:11px;font-weight:600;">'+(isSaved?'saved':'save')+'</button><button class="chat-action-btn del" onclick="deleteRecentChat('+i+')">✕</button></div></div>';}).join('');}
@@ -46835,7 +46806,6 @@ function _checkAndShowNotesPanel(history){
 
 function openSavedChat(i){
   var c=savedChats[i]; if(!c) return;
-  if(window.synMainChatModels)window.synMainChatModels.leave();
   setTimeout(function(){if(window.avaPreviewSavedTopic)window.avaPreviewSavedTopic(c);},100);
   // Switching chats should drop any unfinished connector flow (e.g. a gmail
   // compose still waiting on an address) — see _cxResetPendingState.
@@ -46981,7 +46951,6 @@ function deleteSavedChat(i){
 }
 function openRecentChat(i){
   var c=recentChats[i]; if(!c) return;
-  if(window.synMainChatModels)window.synMainChatModels.leave();
   // Switching chats should drop any unfinished connector flow (e.g. a gmail
   // compose still waiting on an address) — see _cxResetPendingState.
   try{ if(typeof window._cxResetPendingState === 'function') window._cxResetPendingState(); }catch(_cxr){}
@@ -58916,7 +58885,7 @@ function _chpBindStripScroll(){
 function _syncLlmThreadClass(){
   var chat = document.getElementById('sec-chat');
   var es = document.getElementById('chatEmptyState');
-  var on = !!(chat && chat.classList.contains('active') && ((chat.dataset&&chat.dataset.modelPreview==='true') || es&&es.classList.contains('hidden')));
+  var on = !!(chat && chat.classList.contains('active') && es && es.classList.contains('hidden'));
   document.body.classList.toggle('llm-thread', on);
   if(typeof _bnavLogoSyncOpenable === 'function') _bnavLogoSyncOpenable();
   if(typeof _chpBindStripScroll === 'function') _chpBindStripScroll();
@@ -95038,7 +95007,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   modelSelect.disabled=!!request||submitting;
  }
  async function refreshModels(){
-  if(!appHomeMode()||!ownerValid()||!bridge.listModels||modelSearch)return;
+  if(!ownerValid()||!bridge.listModels||modelSearch)return;
   var owner=state.owner,controller=new AbortController();
   modelSearch=controller;
   var timer=setTimeout(function(){controller.abort();},12000);
@@ -95459,7 +95428,6 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
 })();
 </script>
 
-<script src="main-chat-models.js?v=20261130-1"></script>
 <script src="star-news.js?v=20261119-star-recovery1"></script>
 <script>(function(){
 var deepSpacePoints=window.synapsesStarNewsPoints;
