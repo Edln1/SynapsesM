@@ -94837,6 +94837,55 @@ var createAvaCompanionAdapter=function createAdapter(deps){
    return {status:'ok',task:data.task||null,tasks:data.tasks||null};
   }catch(e){return {status:'error',message:'Task service is unavailable. Try again shortly.'};}
  }
+ async function modelHeaders(owner){
+  var result=await deps.getSession(),session=result&&result.data&&result.data.session;
+  if(!matches(owner)||!session||!session.user||text(session.user.id)!==owner.id||!session.access_token)return null;
+  return {'Authorization':'Bearer '+session.access_token,'Content-Type':'application/json'};
+ }
+ async function listModels(owner,signal){
+  try{
+   var headers=await modelHeaders(owner);
+   if(!headers||signal.aborted)return [];
+   var response=await fetch(deps.taskBase()+'/api/chat/models',{headers:headers,signal:signal,cache:'no-store'});
+   if(!response.ok||!matches(owner))return [];
+   var data=await response.json();
+   return matches(owner)&&Array.isArray(data.models)?data.models:[];
+  }catch(e){return [];}
+ }
+ async function sendGemini(owner,messages,signal,onChunk){
+  var headers=await modelHeaders(owner);
+  if(!headers||signal.aborted)throw new Error('Sign in again to use Gemini.');
+  var response=await fetch(deps.taskBase()+'/api/chat/gemini',{
+   method:'POST',headers:headers,signal:signal,body:JSON.stringify({messages:messages,stream:true})
+  });
+  if(!response.ok){
+   var data=await response.json().catch(function(){return {};});
+   throw new Error(typeof data.error==='string'?data.error:'Gemini could not reply. Try again.');
+  }
+  if(!(response.headers.get('content-type')||'').includes('text/event-stream')){
+   var completion=await response.json(),message=completion.choices&&completion.choices[0]&&completion.choices[0].message;
+   return message&&typeof message.content==='string'?message.content:'';
+  }
+  var reader=response.body.getReader(),decoder=new TextDecoder(),pending='',reply='';
+  try{
+   while(true){
+    var chunk=await reader.read();
+    pending+=chunk.done?decoder.decode():decoder.decode(chunk.value,{stream:true});
+    var lines=pending.split(/\r?\n/);
+    pending=chunk.done?'':lines.pop();
+    for(var line of lines){
+     if(!line.startsWith('data:'))continue;
+     var payload=line.slice(5).trim();
+     if(payload==='[DONE]')return reply;
+     var piece=JSON.parse(payload);
+     if(piece.error)throw new Error('Gemini could not finish the reply. Try again.');
+     var delta=piece.choices&&piece.choices[0]&&piece.choices[0].delta;
+     if(delta&&typeof delta.content==='string'&&matches(owner)&&!signal.aborted){reply+=delta.content;onChunk(reply);}
+    }
+    if(chunk.done)throw new Error('Gemini could not finish the reply. Try again.');
+   }
+  }finally{await reader.cancel().catch(function(){});reader.releaseLock();}
+ }
  function invalidate(){verification++;update(null);}
  function authChanged(event,session){
   verification++;
@@ -94848,7 +94897,7 @@ var createAvaCompanionAdapter=function createAdapter(deps){
  }
  if(deps.subscribeAuth)deps.subscribeAuth(authChanged);
  return {
-  verify:verify,check:check,send:send,uiKey:uiKey,invalidate:invalidate,
+  verify:verify,check:check,send:send,uiKey:uiKey,invalidate:invalidate,listModels:listModels,sendGemini:sendGemini,
   startTask:function(goal,type){return taskRequest('POST','',{goal:goal,type:type||'research'});},
   listTasks:function(){return taskRequest('GET','');},
   getTask:function(taskId){return taskRequest('GET','/'+encodeURIComponent(taskId));},
@@ -94910,6 +94959,14 @@ var createAvaCompanionAdapter=function createAdapter(deps){
 #avaCompanionChat .ac-task-list small{color:#929292;font-size:10px}
 #avaCompanionChat .ac-task-list-empty{padding:0 14px 8px;color:#777;font-size:10px}
 #avaCompanionChat .ac-mode-pair{display:flex;gap:5px}
+#avaCompanionChat .ac-model-picker{display:flex;align-items:center;min-width:0;color:var(--muted,#aaa)}
+#avaCompanionChat .ac-model-picker[hidden],#avaCompanionChat .ac-model-note[hidden],#avaCompanionChat #acComposeLabel[hidden]{display:none!important}
+#avaCompanionChat .ac-model-picker select{width:100%;min-height:38px;border:1px solid #ffffff20;border-radius:9px;background:transparent;color:inherit;padding:0 7px;font:500 11px 'DM Sans',sans-serif;color-scheme:dark}
+#avaCompanionChat .ac-model-picker select:hover,#avaCompanionChat .ac-model-picker select:focus-visible{border-color:currentColor}
+#avaCompanionChat .ac-model-picker select option{background:#15151b;color:#eee}
+#avaCompanionChat .ac-model-note{margin:0 0 8px;color:var(--muted,#aaa);font-size:11px;line-height:1.45}
+#avaCompanionChat[data-model-preview="true"] #acResearch,#avaCompanionChat[data-model-preview="true"] #acTaskMode{display:none!important}
+@media(max-width:680px){#avaCompanionChat .ac-model-picker select{min-height:44px}}
 html.ava-app-mode #avaCompanionChat .ac-home-chat-row{position:relative;display:flex;align-items:center;gap:2px;padding-right:4px;border-bottom:1px solid #ffffff08;border-radius:8px}
 html.ava-app-mode #avaCompanionChat .ac-home-chat-row>.ac-home-chat{flex:1;min-width:0;width:auto;padding-right:8px;border-bottom:0;touch-action:pan-y;-webkit-touch-callout:none;user-select:none}
 html.ava-app-mode #avaCompanionChat .ac-home-chat-more{flex:0 0 44px;min-height:44px;border:0;border-radius:8px;background:transparent;color:#92929b;font-size:18px}
@@ -94927,7 +94984,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
  <div class="ac-preview-note" id="acPreview" hidden>Local preview · Sample replies. No live AI or microphone access.</div>
  <div class="ac-confirm" id="acConfirm" role="group" aria-labelledby="acDeleteMessage" hidden><span id="acDeleteMessage">Delete this conversation from this device?</span><div><button type="button" id="acDeleteCancel">Keep</button><button type="button" id="acDeleteYes">Delete</button></div></div>
  <div class="ac-layout"><aside class="ac-rail" aria-label="Your Ava conversations"><div class="ac-rail-top"><button class="ac-new" id="acNew" type="button"><span>New conversation</span><span aria-hidden="true">＋</span></button><div class="ac-search-wrap"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 5 5"/></svg><label class="ac-sr" for="acSearch">Search your Ava conversations</label><input id="acSearch" class="ac-search" type="search" autocomplete="off" placeholder="Search conversations"></div></div><div class="ac-rail-label"><span>Conversations</span><span id="acCount">0</span></div><nav class="ac-threads" id="acThreads" aria-label="Recent Ava conversations"></nav><div class="ac-rail-label"><span>Saved tasks</span></div><nav class="ac-task-list" id="acTasks" aria-label="Saved Ava tasks"></nav><footer class="ac-rail-foot"><button type="button" class="ac-account" id="acAccount"><span class="ac-account-initial" id="acAccountInitial">A</span><span class="ac-account-name" id="acAccountName">Sign in</span></button><div class="ac-account-links"><button type="button" id="acSettings">Settings</button><button type="button" id="acLogout">Sign out</button></div><div class="ac-device" id="acDevice">Chat history is saved on this device.</div></footer></aside>
- <div class="ac-main"><div class="ac-conversation-head"><span class="ac-conversation-title" id="acConversationTitle">A fresh conversation</span><button type="button" class="ac-main-link" id="acMainChat">Open main chat ↗</button></div><div class="ac-scroll" id="acScroll" role="log" aria-label="Conversation messages" aria-live="off"><div class="ac-welcome" id="acWelcome"><div class="ac-welcome-face"><svg class="ac-mascot" viewBox="24 18 88 88" fill="none" aria-hidden="true"><g class="ac-character"><path d="M34 57c0-18 11-29 29-29h8c18 0 30 12 30 30v7c0 17-12 29-30 29h-8C46 94 34 82 34 65Z" fill="#f2eee5"/><g class="ac-pupil" fill="#242420"><ellipse class="ac-eye" cx="55" cy="58" rx="3.6" ry="5.5"/><ellipse class="ac-eye" cx="79" cy="58" rx="3.6" ry="5.5"/></g><path class="ac-smile" d="M59 73c4 5 12 5 16-1" stroke="#242420" stroke-width="2.8" stroke-linecap="round"/></g></svg></div><h3>A little room to think.</h3><p>Ask a question, untangle a thought,<br>or just start talking.</p><div class="ac-prompts"><button type="button" data-ac-prompt="Help me think through something.">Think it through</button><button type="button" data-ac-prompt="Help me put a thought into words.">Find the words</button><button type="button" data-ac-prompt="Help me make a plan for today.">Make a little plan</button></div><div id="acHomeChats" class="ac-home-chats" aria-label="Your Ava conversations" hidden style="width:100%;min-width:0"></div></div><div id="acMessages"></div></div><div class="ac-bottom"><div class="ac-notice" id="acNotice" role="status" aria-live="polite"></div><form id="acForm" class="ac-compose"><label for="acInput" class="ac-sr">Message Ava</label><textarea id="acInput" class="ac-input" rows="2" maxlength="12000" placeholder="What's on your mind?" autocomplete="off"></textarea><div class="ac-composer-foot"><span class="ac-compose-label"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="6" width="8" height="6" rx="2"/><path d="M5 6V4a2 2 0 0 1 4 0v2"/></svg> Your Ava conversation</span><div class="ac-composer-actions"><button type="button" class="ac-research" id="acResearch" aria-pressed="false" title="Use web research for the next message">Research</button><button type="button" class="ac-research" id="acTaskMode" aria-pressed="false" title="Save a task that keeps working when you leave">Task</button><button type="button" class="ac-voice" id="acVoice" aria-label="Start voice conversation" title="Start voice conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3M9 21h6"/></svg></button><button type="submit" class="ac-send" id="acSend" aria-label="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></form><div class="ac-fine"><span>Ava can make mistakes. Check important details.</span><span>Enter to send · Shift + Enter for a new line</span></div></div></div></div>
+ <div class="ac-main"><div class="ac-conversation-head"><span class="ac-conversation-title" id="acConversationTitle">A fresh conversation</span><button type="button" class="ac-main-link" id="acMainChat">Open main chat ↗</button></div><div class="ac-scroll" id="acScroll" role="log" aria-label="Conversation messages" aria-live="off"><div class="ac-welcome" id="acWelcome"><div class="ac-welcome-face"><svg class="ac-mascot" viewBox="24 18 88 88" fill="none" aria-hidden="true"><g class="ac-character"><path d="M34 57c0-18 11-29 29-29h8c18 0 30 12 30 30v7c0 17-12 29-30 29h-8C46 94 34 82 34 65Z" fill="#f2eee5"/><g class="ac-pupil" fill="#242420"><ellipse class="ac-eye" cx="55" cy="58" rx="3.6" ry="5.5"/><ellipse class="ac-eye" cx="79" cy="58" rx="3.6" ry="5.5"/></g><path class="ac-smile" d="M59 73c4 5 12 5 16-1" stroke="#242420" stroke-width="2.8" stroke-linecap="round"/></g></svg></div><h3>A little room to think.</h3><p>Ask a question, untangle a thought,<br>or just start talking.</p><div class="ac-prompts"><button type="button" data-ac-prompt="Help me think through something.">Think it through</button><button type="button" data-ac-prompt="Help me put a thought into words.">Find the words</button><button type="button" data-ac-prompt="Help me make a plan for today.">Make a little plan</button></div><div id="acHomeChats" class="ac-home-chats" aria-label="Your Ava conversations" hidden style="width:100%;min-width:0"></div></div><div id="acMessages"></div></div><div class="ac-bottom"><div class="ac-notice" id="acNotice" role="status" aria-live="polite"></div><p class="ac-model-note" id="acModelNote" hidden>Use sample prompts only. Google may review them. This preview clears when you switch models.</p><form id="acForm" class="ac-compose"><label for="acInput" class="ac-sr">Message Ava</label><textarea id="acInput" class="ac-input" rows="2" maxlength="12000" placeholder="What's on your mind?" autocomplete="off"></textarea><div class="ac-composer-foot"><span class="ac-compose-label" id="acComposeLabel"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="6" width="8" height="6" rx="2"/><path d="M5 6V4a2 2 0 0 1 4 0v2"/></svg> Your Ava conversation</span><label id="acModelPicker" class="ac-model-picker" hidden><span class="ac-sr">Chat model</span><select id="acModelChoice"><option value="default">Qwen</option><option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option></select></label><div class="ac-composer-actions"><button type="button" class="ac-research" id="acResearch" aria-pressed="false" title="Use web research for the next message">Research</button><button type="button" class="ac-research" id="acTaskMode" aria-pressed="false" title="Save a task that keeps working when you leave">Task</button><button type="button" class="ac-voice" id="acVoice" aria-label="Start voice conversation" title="Start voice conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3M9 21h6"/></svg></button><button type="submit" class="ac-send" id="acSend" aria-label="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div></div></form><div class="ac-fine"><span>Ava can make mistakes. Check important details.</span><span>Enter to send · Shift + Enter for a new line</span></div></div></div></div>
 </section>
 <script src="ava-read-aloud.js?v=20261118-tts1"></script>
 <script src="ava-mobile-read-aloud.js?v=20261122-stream"></script>
@@ -94939,6 +94996,48 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   var state={owner:null,threads:[],active:null,homeDraft:''},opened=false,request=null,submitting=false,cooldownUntil=0,focusBefore=null,guestDraft='',search='',deleteId=null,lastUi=bridge.uiKey(),persistTimer=null,openVersion=0,mobileInert=[],bodyOverflow='',researchNext=false,taskNext=false,taskRows=[],taskSyncing=false,homeView=document.documentElement.classList.contains('ava-app-mode');
  var readAloud=null,readAloudButton=null,readAloudNotice='',readAloudObserver=null,readAloudThread=null;
  var deleteTrigger=null,homeActions=null,cancelHomeHold=null;
+ var modelPicker=document.getElementById('acModelPicker'),modelSelect=document.getElementById('acModelChoice');
+ var modelSearch=null,preview=null,geminiAvailable=false;
+ function paintModelPicker(){
+  modelPicker.hidden=!geminiAvailable;
+  document.getElementById('acComposeLabel').hidden=geminiAvailable;
+  document.getElementById('acModelNote').hidden=!preview;
+  root.dataset.modelPreview=String(!!preview);
+  modelSelect.value=preview?'gemini-4-hydrogen':'default';
+  modelSelect.disabled=!!request||submitting;
+ }
+ async function refreshModels(){
+  if(!ownerValid()||!bridge.listModels||modelSearch)return;
+  var owner=state.owner,controller=new AbortController();
+  modelSearch=controller;
+  var timer=setTimeout(function(){controller.abort();},12000);
+  try{
+   var models=await bridge.listModels(owner,controller.signal);
+   if(modelSearch!==controller||!bridge.isCurrent(owner))return;
+   geminiAvailable=models.some(function(model){return model&&model.id==='gemini-4-hydrogen';});
+   if(!geminiAvailable&&preview){leaveModelPreview();render();}
+   else paintModelPicker();
+  }finally{
+   clearTimeout(timer);
+   if(modelSearch===controller)modelSearch=null;
+  }
+ }
+ function stopModelSearch(){if(modelSearch){modelSearch.abort();modelSearch=null;}}
+ function leaveModelPreview(){
+  if(!preview)return;
+  if(request&&request.threadId===preview.id){request.controller.abort();request=null;}
+  preview=null;
+  input.value=state.owner?(appHomeMode()&&homeView?state.homeDraft:current()&&current().draft||''):guestDraft;
+ }
+ function startModelPreview(){preview={id:id(),title:'Gemini preview',draft:'',messages:[],history:[]};}
+ modelSelect.addEventListener('change',function(){
+  if(request||submitting||!ownerValid()||!geminiAvailable){paintModelPicker();return;}
+  if(modelSelect.value==='gemini-4-hydrogen'){
+   rememberDraft();stopReadAloud();researchNext=false;taskNext=false;
+   dismissThreadDelete(false);dismissHomeActions(false);closeHistory();startModelPreview();
+  }else leaveModelPreview();
+  notify('');render();
+ });
  window.__avaCompanionChatOpen=false;
  function text(v){return v==null?'':String(v);}
  function node(tag,cls,value){var el=document.createElement(tag);if(cls)el.className=cls;if(value!=null)el.textContent=value;return el;}
@@ -94965,7 +95064,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   if(source)readAloudButton.removeAttribute('aria-pressed');else readAloudButton.setAttribute('aria-pressed',String(value.enabled));
   readAloudButton.dataset.state=value.status;
   readAloudButton.dataset.enabled=String(value.enabled);readAloudButton.dataset.playing=String(value.status==='speaking');readAloudButton.dataset.blocked=String(value.status==='blocked');
-  readAloudButton.classList.toggle('is-enabled',value.enabled);readAloudButton.classList.toggle('is-playing',value.status==='speaking');readAloudButton.disabled=!ownerValid();
+  readAloudButton.classList.toggle('is-enabled',value.enabled);readAloudButton.classList.toggle('is-playing',value.status==='speaking');readAloudButton.disabled=!ownerValid()||!!preview;
   var label=source?'Return to the chat being read aloud':value.status==='blocked'?'Play this reply aloud':value.status==='error'?'Retry read aloud':value.enabled?'Turn off read aloud':'Read replies aloud';
   readAloudButton.title=label;readAloudButton.setAttribute('aria-label',label);
   if(!source&&(value.status==='blocked'||value.status==='error')&&opened&&ownerValid()){readAloudNotice=value.error||'Tap the speaker to try again.';notify(readAloudNotice);}
@@ -95006,7 +95105,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   function load(owner){state={owner:owner,threads:[],active:null,homeDraft:''};if(owner)try{var raw=JSON.parse(localStorage.getItem(key(owner))||'null');if(raw&&raw.version===1&&raw.owner===owner.id&&Array.isArray(raw.threads)){state.threads=raw.threads.map(cleanThread).filter(Boolean).slice(0,30);state.homeDraft=text(raw.homeDraft).slice(0,12000);state.active=state.threads.some(function(t){return t.id===raw.active;})?raw.active:state.threads[0]?state.threads[0].id:null;}}catch(e){notify('Saved chats could not be read. You can start a new conversation.');}if(!current()&&!(appHomeMode()&&homeView))createThread(false);}
   function createThread(doRender){homeView=false;var old=current();if(old&&!old.messages.length&&!old.draft){state.active=old.id;if(doRender!==false){render();focusComposer();}return old;}var t={id:id(),title:'New conversation',updated:Date.now(),draft:'',messages:[]};state.threads.unshift(t);state.threads=state.threads.slice(0,30);state.active=t.id;save();if(doRender!==false){closeHistory();render();focusComposer();}return t;}
  function notify(message){notice.textContent=message||'';}
-  function rememberDraft(){var t=current();if(state.owner&&ownerValid()){if(appHomeMode()&&homeView)state.homeDraft=input.value;else if(t)t.draft=input.value;scheduleSave();}else if(!state.owner)guestDraft=input.value;}
+  function rememberDraft(){if(preview){preview.draft=input.value;return;}var t=current();if(state.owner&&ownerValid()){if(appHomeMode()&&homeView)state.homeDraft=input.value;else if(t)t.draft=input.value;scheduleSave();}else if(!state.owner)guestDraft=input.value;}
  function autoSize(){input.style.height='auto';input.style.height=Math.min(150,Math.max(61,input.scrollHeight))+'px';sendButton.disabled=!request&&!input.value.trim();sendButton.setAttribute('aria-label',request?'Stop response':'Send message');}
  function closeHistory(){root.dataset.history='false';document.getElementById('acHistory').setAttribute('aria-expanded','false');}
   function appHomeMode(){return document.documentElement.classList.contains('ava-app-mode');}
@@ -95034,7 +95133,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   function renderHomeChats(){
    var host=document.getElementById('acHomeChats');if(!host)return;
    if(cancelHomeHold)cancelHomeHold();dismissHomeActions(false);
-   host.hidden=!(appHomeMode()&&homeView);if(host.hidden)return;host.replaceChildren();
+   host.hidden=!!preview||!(appHomeMode()&&homeView);if(host.hidden)return;host.replaceChildren();
    var owner=state.owner&&ownerValid()?state.owner:null,rows=owner?state.threads.filter(function(t){return t.messages.length||t.draft.trim();}).slice().sort(function(a,b){return b.updated-a.updated;}):[];
    host.appendChild(node('h4','ac-home-chats-heading','Your conversations'));
    if(!rows.length){host.appendChild(node('p','ac-home-empty',owner?'Your conversations will appear here.':'Sign in to see your conversations.'));return;}
@@ -95096,12 +95195,13 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
  function ownerChanged(owner){
   var same=state.owner&&owner&&state.owner.id===owner.id&&state.owner.email===owner.email;if(same)return;
   if(request){request.controller.abort();request=null;}
+  stopModelSearch();leaveModelPreview();geminiAvailable=false;paintModelPicker();
   clearTimeout(persistTimer);persistTimer=null;
   // Never carry a signed-in account's draft into a different account or guest view.
   if(state.owner)guestDraft='';
    if(appHomeMode())homeView=true;load(owner);taskRows=[];input.value=owner?(appHomeMode()&&homeView?state.homeDraft:current()&&current().draft||''):guestDraft;dismissThreadDelete(false);
   syncReadAloudContext();
-  notify(owner?'':opened?'Sign in to send a message. Your draft will stay here.':'');if(opened){render();syncTasks();}
+  notify(owner?'':opened?'Sign in to send a message. Your draft will stay here.':'');if(opened){render();syncTasks();refreshModels();}
  }
  bridge.subscribe(ownerChanged);
  function relativeTime(time){var age=Math.max(0,Date.now()-time);if(age<60000)return 'Just now';if(age<3600000)return Math.floor(age/60000)+' min ago';if(age<86400000)return Math.floor(age/3600000)+' hr ago';return new Date(time).toLocaleDateString(undefined,{month:'short',day:'numeric'});}
@@ -95109,10 +95209,10 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   threadsNode.replaceChildren();var needle=search.trim().toLowerCase();var rows=state.owner?state.threads.filter(function(t){return !needle||[t.title,t.draft,t.messages.map(function(m){return m.text;}).join(' ')].join(' ').toLowerCase().includes(needle);}):[];
   document.getElementById('acCount').textContent=state.owner?String(state.threads.filter(function(t){return t.messages.length;}).length):'0';
   if(!rows.length){threadsNode.appendChild(node('p','ac-thread-empty',state.owner?needle?'No conversations match your search.':'Your conversations will appear here.':'Sign in for your own Ava conversations.'));return;}
-   rows.forEach(function(t){var row=node('div','ac-thread');row.dataset.active=String(t.id===state.active);var button=node('button','ac-thread-open');button.type='button';button.setAttribute('aria-current',String(t.id===state.active));button.appendChild(node('strong','',t.title));button.appendChild(node('small','',t.draft?'Draft · '+relativeTime(t.updated):relativeTime(t.updated)));button.onclick=function(){dismissThreadDelete(false);rememberDraft();homeView=false;state.active=t.id;save();closeHistory();render();focusComposer();};row.append(button,threadDeleteButton(t,false));threadsNode.appendChild(row);});
+   rows.forEach(function(t){var row=node('div','ac-thread');row.dataset.active=String(t.id===state.active);var button=node('button','ac-thread-open');button.type='button';button.setAttribute('aria-current',String(t.id===state.active));button.appendChild(node('strong','',t.title));button.appendChild(node('small','',t.draft?'Draft · '+relativeTime(t.updated):relativeTime(t.updated)));button.onclick=function(){dismissThreadDelete(false);leaveModelPreview();rememberDraft();homeView=false;state.active=t.id;save();closeHistory();render();focusComposer();};row.append(button,threadDeleteButton(t,false));threadsNode.appendChild(row);});
  }
  function renderTasks(){var host=document.getElementById('acTasks');if(!host)return;host.replaceChildren();if(!state.owner){host.appendChild(node('p','ac-task-list-empty','Sign in to save Ava tasks.'));return;}if(!taskRows.length){host.appendChild(node('p','ac-task-list-empty','Saved Ava tasks appear here.'));return;}taskRows.slice(0,8).forEach(function(task){var button=node('button');button.type='button';button.appendChild(node('span','',text(task.goal).slice(0,62)));button.appendChild(node('small','',(task.status==='completed'?'Finished':task.status==='failed'?'Could not finish':task.stage||'Working')+' · '+relativeTime(Date.parse(task.createdAt)||Date.now())));button.onclick=function(){openTask(task);};host.appendChild(button);});}
-  function openTask(task){if(!state.owner)return;rememberDraft();homeView=false;var found=state.threads.find(function(t){return t.messages.some(function(m){return m.taskId===task.id;});});if(!found){found=createThread(false);found.title=text(task.goal).slice(0,55);found.messages=[{id:id(),role:'user',text:task.goal,status:'done',mode:'task'},{id:id(),role:'assistant',text:'',status:'streaming',mode:'task',taskId:task.id,taskStage:task.stage,sources:[]}];}state.active=found.id;applyTask(task);save();closeHistory();render();}
+  function openTask(task){leaveModelPreview();if(!state.owner)return;rememberDraft();homeView=false;var found=state.threads.find(function(t){return t.messages.some(function(m){return m.taskId===task.id;});});if(!found){found=createThread(false);found.title=text(task.goal).slice(0,55);found.messages=[{id:id(),role:'user',text:task.goal,status:'done',mode:'task'},{id:id(),role:'assistant',text:'',status:'streaming',mode:'task',taskId:task.id,taskStage:task.stage,sources:[]}];}state.active=found.id;applyTask(task);save();closeHistory();render();}
  function applyTask(task){var changed=false;state.threads.forEach(function(thread){thread.messages.forEach(function(m){if(m.taskId!==task.id)return;var status=task.status==='completed'?'done':task.status==='failed'?'error':'streaming',body=status==='done'?visibleText(task.result&&task.result.answer):status==='error'?text(task.error||'This task could not finish.'):'';if(m.status!==status||m.text!==body||m.taskStage!==task.stage){m.status=status;m.text=body;m.taskStage=task.stage;m.sources=normalizeSources(task.result&&task.result.sources);thread.updated=Date.now();changed=true;}});});return changed;}
  async function syncTasks(){if(taskSyncing||!opened||!state.owner)return;taskSyncing=true;var owner=state.owner;try{var result=await bridge.listTasks();if(result.status!=='ok'||!bridge.isCurrent(owner)||!opened)return;taskRows=result.tasks||[];var changed=false;taskRows.forEach(function(task){if(applyTask(task))changed=true;});if(changed)save();renderTasks();if(changed)renderMessages(true);}finally{taskSyncing=false;}}
  function safeLink(url){try{var u=new URL(url);return /^(https?:|mailto:)$/.test(u.protocol)?u.href:null;}catch(e){return null;}}
@@ -95144,18 +95244,18 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
  async function copyText(value,button){try{await navigator.clipboard.writeText(value);var old=button.textContent;button.textContent='Copied';setTimeout(function(){button.textContent=old;},1200);}catch(e){notify('Copy is unavailable here. Select the text to copy it.');}}
  function addAvatar(parent,role){var avatar=node('div','ac-avatar');if(role==='assistant'){var face=document.querySelector('.ac-title>svg');if(face)avatar.appendChild(face.cloneNode(true));}else avatar.textContent=state.owner?state.owner.email.charAt(0).toUpperCase():'You';parent.appendChild(avatar);}
  function renderMessages(keepScroll){
-   var atBottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<100,oldTop=scroll.scrollTop,t=current(),home=appHomeMode()&&homeView;messagesNode.replaceChildren();document.getElementById('acWelcome').hidden=!home&&!!(t&&t.messages.length);
+   var atBottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<100,oldTop=scroll.scrollTop,t=preview||current(),home=!preview&&appHomeMode()&&homeView;messagesNode.replaceChildren();document.getElementById('acWelcome').hidden=!home&&!!(t&&t.messages.length);
    if(home){if(!keepScroll||!request)renderHomeChats();return;}renderHomeChats();
   if(t)t.messages.forEach(function(m,index){
    // Older saved failures used an empty Ava message. Show one compact retry
    // action by the user's words instead of a misleading assistant bubble.
    if(m.role==='assistant'&&m.status==='error'&&!m.text)return;
    var next=t.messages[index+1],failed=m.role==='user'&&(m.status==='error'||next&&next.role==='assistant'&&next.status==='error'&&!next.text);
-   var row=node('article','ac-message');row.dataset.role=m.role;row.dataset.message=m.id;addAvatar(row,m.role);var content=node('div'),name=node('div','ac-message-name',m.role==='user'?'You':'Ava'),body=node('div','ac-message-body');content.appendChild(name);
+   var row=node('article','ac-message');row.dataset.role=m.role;row.dataset.message=m.id;addAvatar(row,m.role);var content=node('div'),name=node('div','ac-message-name',m.role==='user'?'You':preview?'Gemini':'Ava'),body=node('div','ac-message-body');content.appendChild(name);
    if(m.role==='user')body.textContent=m.text;else if(m.text)markdown(body,m.text);else if(m.status==='streaming'){var thinking=node('div','ac-thinking');thinking.setAttribute('aria-label','Ava is thinking');for(var i=0;i<3;i++)thinking.appendChild(node('span'));body.appendChild(thinking);}
    content.appendChild(body);
    if(m.role==='assistant'&&(m.mode==='research'||m.mode==='task')){if(m.status==='streaming'){content.appendChild(node('div','ac-task-state',m.mode==='task'?(m.taskStage||'Working in the background…'):'Looking into this…'));}else if(m.sources&&m.sources.length){var sourceBox=node('div','ac-sources');sourceBox.appendChild(node('div','ac-sources-title','Sources checked'));m.sources.forEach(function(source){var a=node('a','ac-source-link');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';a.appendChild(node('span','',source.title));a.appendChild(node('span','',new URL(source.url).hostname));sourceBox.appendChild(a);});content.appendChild(sourceBox);}else if(m.status==='done'){content.appendChild(node('div','ac-task-state','No sources returned. Check this answer before relying on it.'));}}
-   if(failed){var error=node('div','ac-error'),label=node('span','','Ava could not reply.');var retry=node('button','','Retry');retry.type='button';retry.setAttribute('aria-label','Retry this message to Ava');retry.onclick=function(){submit(m.text,m.id,m.mode);};error.appendChild(label);error.appendChild(retry);content.appendChild(error);}
+   if(failed){var error=node('div','ac-error'),label=node('span','',preview?'Gemini could not reply.':'Ava could not reply.');var retry=node('button','','Retry');retry.type='button';retry.setAttribute('aria-label','Retry this message to Ava');retry.onclick=function(){submit(m.text,m.id,m.mode);};error.appendChild(label);error.appendChild(retry);content.appendChild(error);}
    if(m.status==='stopped')content.appendChild(node('div','ac-interrupted','Response stopped'));
    if(m.role==='assistant'&&m.text&&m.status!=='streaming'){var tools=node('div','ac-message-tools'),copy=node('button','','Copy');copy.type='button';copy.onclick=function(){copyText(visibleText(m.text),copy);};tools.appendChild(copy);content.appendChild(tools);}
    row.appendChild(content);messagesNode.appendChild(row);
@@ -95163,17 +95263,24 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   if(!keepScroll||atBottom)scroll.scrollTop=scroll.scrollHeight;else scroll.scrollTop=oldTop;
  }
  function render(){
-  var t=current();document.getElementById('acConversationTitle').textContent=t&&t.messages.length?t.title:'A fresh conversation';document.getElementById('acAccountName').textContent=state.owner?state.owner.email:'Sign in';document.getElementById('acAccountInitial').textContent=state.owner?state.owner.email.charAt(0).toUpperCase():'A';document.getElementById('acLogout').hidden=!state.owner;document.getElementById('acDevice').textContent=state.owner?'Chat history is saved on this device.':'Drafts stay here until you send.';
-   root.dataset.home=String(appHomeMode()&&homeView);input.value=state.owner?(appHomeMode()&&homeView?state.homeDraft:t&&t.draft||''):guestDraft;document.getElementById('acVoice').disabled=!!request;renderThreads();renderTasks();renderMessages(false);autoSize();updateSendIcon();updateResearchButton();
-   syncReadAloudContext();
+  var t=current();document.getElementById('acConversationTitle').textContent=preview?preview.title:t&&t.messages.length?t.title:'A fresh conversation';document.getElementById('acAccountName').textContent=state.owner?state.owner.email:'Sign in';document.getElementById('acAccountInitial').textContent=state.owner?state.owner.email.charAt(0).toUpperCase():'A';document.getElementById('acLogout').hidden=!state.owner;document.getElementById('acDevice').textContent=state.owner?'Chat history is saved on this device.':'Drafts stay here until you send.';
+   root.dataset.home=String(!preview&&appHomeMode()&&homeView);input.value=preview?preview.draft:state.owner?(appHomeMode()&&homeView?state.homeDraft:t&&t.draft||''):guestDraft;document.getElementById('acVoice').disabled=!!request||!!preview;renderThreads();renderTasks();renderMessages(false);autoSize();updateSendIcon();updateResearchButton();
+   syncReadAloudContext();paintModelPicker();
  }
  function updateSendIcon(){sendButton.replaceChildren();if(request){var square=node('span','','■');square.setAttribute('aria-hidden','true');sendButton.appendChild(square);sendButton.title='Stop response';}else{var arrow=node('span','','↑');arrow.setAttribute('aria-hidden','true');arrow.style.fontSize='22px';arrow.style.lineHeight='1';sendButton.appendChild(arrow);sendButton.title='Send message';}autoSize();}
  function updateResearchButton(){var b=document.getElementById('acResearch');b.setAttribute('aria-pressed',String(researchNext));b.textContent=researchNext?'Research on':'Research';b.title=researchNext?'Turn off research for the next message':'Use web research for the next message';var task=document.getElementById('acTaskMode');task.setAttribute('aria-pressed',String(taskNext));task.textContent=taskNext?'Task on':'Task';}
  function gate(status){if(status==='signin'||status==='limit'){close(false);bridge.gate(status);}return {status:status};}
- function stop(){if(!request)return;if(readAloudThread===request.threadId)stopReadAloud();request.controller.abort();var thread=state.threads.find(function(t){return t.id===request.threadId;}),m=thread&&thread.messages.find(function(m){return m.id===request.messageId;});if(m)m.status='stopped';request=null;save();notify('Response stopped.');render();}
+ function stop(){if(!request)return;
+  if(preview&&request.threadId===preview.id){
+   request.controller.abort();request=null;
+   var interrupted=preview.messages[preview.messages.length-1];if(interrupted)interrupted.status='stopped';
+   notify('Response stopped.');render();return;
+  }
+  if(readAloudThread===request.threadId)stopReadAloud();request.controller.abort();var thread=state.threads.find(function(t){return t.id===request.threadId;}),m=thread&&thread.messages.find(function(m){return m.id===request.messageId;});if(m)m.status='stopped';request=null;save();notify('Response stopped.');render();}
  async function submit(explicitMessage,retryId,forcedMode){
   var value=text(explicitMessage==null?input.value:explicitMessage).trim();if(!value)return {status:'empty'};var mode=forcedMode==='task'?'task':forcedMode==='research'?'research':forcedMode==='chat'?'chat':taskNext?'task':researchNext?'research':'chat';
   if(submitting||request){notify('Wait for this reply, or stop it first.');return {status:'busy'};}
+  if(preview)return submitModelPreview(value,retryId);
   stopReadAloud();
   if(mode==='task')return submitTask(value);
   if(Date.now()<cooldownUntil){notify('Ava is rate-limited right now. Try again in about '+Math.max(1,Math.ceil((cooldownUntil-Date.now())/1000))+' seconds.');return {status:'rate-limited'};}
@@ -95207,6 +95314,41 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
   }).catch(function(){if(request===thisRequest&&bridge.isCurrent(owner)){if(readAloudThread===t.id)stopReadAloud();if(assistant.text){assistant.status='stopped';}else{t.messages=t.messages.filter(function(m){return m!==assistant;});human.status='error';}request=null;save();render();notify('Ava could not reply. Your message is still here.');}});
   return {status:'sending'};
  }
+ async function submitModelPreview(value,retryId){
+  if(!preview||!geminiAvailable||!ownerValid())return {status:'unavailable'};
+  var owner=state.owner,thread=preview,controller=new AbortController();
+  if(retryId)thread.messages=thread.messages.filter(function(message){return message.id!==retryId;});
+  var user={id:id(),role:'user',text:value,status:'done'};
+  var assistant={id:id(),role:'assistant',text:'',status:'streaming'};
+  var latest={role:'user',content:value},history=thread.history.slice(-24);
+  while(history.length&&history.reduce(function(total,message){return total+message.content.length;},value.length)>48000)history.splice(0,2);
+  var messages=history.concat(latest);
+  thread.messages=thread.messages.slice(-98).concat(user,assistant);thread.draft='';
+  var thisRequest={controller:controller,threadId:thread.id,messageId:assistant.id,owner:owner};
+  request=thisRequest;notify('');render();
+  var timer=setTimeout(function(){controller.abort();},90000);
+  function isCurrent(){return request===thisRequest&&preview===thread&&bridge.isCurrent(owner);}
+  try{
+   var reply=await bridge.sendGemini(owner,messages,controller.signal,function(full){
+    if(!isCurrent())return;
+    assistant.text=full;renderMessages(true);
+   });
+   if(!isCurrent())return {status:'cancelled'};
+   if(!reply.trim()||controller.signal.aborted)throw new Error('Gemini did not finish the reply. Try again.');
+   assistant.text=reply;assistant.status='done';
+   thread.history=history.concat(latest,{role:'assistant',content:reply});
+   notify('Gemini replied.');return {status:'complete'};
+  }catch(error){
+   if(!isCurrent())return {status:'cancelled'};
+   if(assistant.text)assistant.status='stopped';
+   else{thread.messages=thread.messages.filter(function(message){return message!==assistant;});user.status='error';}
+   notify(controller.signal.aborted?'Gemini took too long to reply. Try again.':error.message||'Gemini could not reply. Try again.');
+   return {status:'error'};
+  }finally{
+   clearTimeout(timer);
+   if(isCurrent()){request=null;render();}
+  }
+ }
  async function submitTask(goal){
   if(goal.length<8||goal.length>600){notify('Give Ava a goal between 8 and 600 characters.');return {status:'invalid'};}
   if(submitting)return {status:'busy'};submitting=true;notify('Saving this task…');var entryUi=bridge.uiKey();
@@ -95220,17 +95362,18 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
    t.messages=t.messages.slice(-100);if(t.title==='New conversation')t.title=goal.slice(0,55);t.updated=Date.now();t.draft='';input.value='';taskNext=false;taskRows.unshift(task);save();notify('Ava is working. You can close this page and return later.');if(opened)render();syncTasks();return {status:'started',taskId:task.id};
   }finally{submitting=false;}
  }
- function close(restore){if(cancelHomeHold)cancelHomeHold();dismissHomeActions(false);dismissThreadDelete(false);rememberDraft();save();researchNext=false;taskNext=false;updateResearchButton();opened=false;window.__avaCompanionChatOpen=false;root.hidden=true;mobileFocusMode();closeHistory();if(restore!==false&&focusBefore&&focusBefore.isConnected)focusBefore.focus({preventScroll:true});syncReadAloudContext();}
+ function close(restore){if(cancelHomeHold)cancelHomeHold();dismissHomeActions(false);dismissThreadDelete(false);leaveModelPreview();stopModelSearch();rememberDraft();save();researchNext=false;taskNext=false;updateResearchButton();opened=false;window.__avaCompanionChatOpen=false;root.hidden=true;mobileFocusMode();closeHistory();if(restore!==false&&focusBefore&&focusBefore.isConnected)focusBefore.focus({preventScroll:true});syncReadAloudContext();}
  window.avaCompanionChatClose=close;
  window.avaCompanionChatOpen=async function(options){
   options=options&&typeof options==='object'?options:{};var version=++openVersion,provided=typeof options.message==='string'?options.message.slice(0,12000):null;
+   if(options.home===true||provided!==null)leaveModelPreview();
    if(appHomeMode()){if(opened)rememberDraft();if(options.home===true&&provided===null){homeView=true;closeHistory();}}
   if(!opened)focusBefore=document.activeElement;opened=true;window.__avaCompanionChatOpen=true;root.hidden=false;mobileFocusMode();notify('');
   if(bridge.uiKey()!==lastUi){lastUi=bridge.uiKey();bridge.invalidate();}
   await bridge.verify();if(version!==openVersion||!opened)return {status:'cancelled'};
    var owner=bridge.current();if((state.owner&&state.owner.id||'')!==(owner&&owner.id||''))ownerChanged(owner);if(provided!==null&&appHomeMode()&&homeView)createThread(false);if(!current()&&!(appHomeMode()&&homeView))createThread(false);
   if(provided!==null){input.value=provided;if(state.owner){current().draft=provided;save();}else guestDraft=provided;}
-  render();syncTasks();requestAnimationFrame(function(){if(options.focus!==false)focusComposer(options.focus===true);});
+  render();syncTasks();refreshModels();requestAnimationFrame(function(){if(options.focus!==false)focusComposer(options.focus===true);});
   if(options.send===true&&provided!==null)return submit(provided,null,options.mode==='task'?'task':options.mode==='research'?'research':'chat');
   return {status:'opened'};
  };
@@ -95239,7 +95382,11 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
  input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!request)submit();}});
  input.addEventListener('input',function(){rememberDraft();autoSize();});
  document.getElementById('acClose').onclick=function(){close();};
- document.getElementById('acNew').onclick=document.getElementById('acNewTop').onclick=function(){rememberDraft();createThread();notify('');};
+ document.getElementById('acNew').onclick=document.getElementById('acNewTop').onclick=function(){
+  if(preview){leaveModelPreview();startModelPreview();render();focusComposer();}
+  else{rememberDraft();createThread();}
+  notify('');
+ };
  document.getElementById('acSearch').oninput=function(){search=this.value;renderThreads();};
   document.getElementById('acHistory').onclick=function(){if(appHomeMode()){window.avaCompanionChatHome();return;}var show=root.dataset.history!=='true';root.dataset.history=String(show);this.setAttribute('aria-expanded',String(show));if(show)document.getElementById('acSearch').focus();};
  document.getElementById('acSize').onclick=function(){var compact=root.dataset.compact!=='true';root.dataset.compact=String(compact);this.setAttribute('aria-label',compact?'Expand chat':'Use compact chat');this.title=compact?'Expand chat':'Use compact chat';closeHistory();};
@@ -95269,7 +95416,7 @@ html.ava-app-mode #avaCompanionChat .ac-confirm button{min-height:44px;font-size
  scroll.addEventListener('scroll',function(){if(cancelHomeHold)cancelHomeHold();if(homeActions&&!deleteId)dismissHomeActions(false);},{passive:true});
  root.addEventListener('keydown',function(e){
   if(e.key==='Escape'){e.preventDefault();if(deleteId)dismissThreadDelete(true);else if(homeActions)dismissHomeActions(true);else if(root.dataset.history==='true')closeHistory();else close();}
-  if(e.key==='Tab'&&root.getAttribute('aria-modal')==='true'){var focusable=Array.from(root.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),a[href]')).filter(function(el){return el.getClientRects().length;});if(!focusable.length)return;var first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+  if(e.key==='Tab'&&root.getAttribute('aria-modal')==='true'){var focusable=Array.from(root.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]')).filter(function(el){return el.getClientRects().length;});if(!focusable.length)return;var first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
  });
  window.addEventListener('resize',function(){if(opened)mobileFocusMode();});
  // Account checks use the existing auth subscription; read aloud observes only the body's voice-state class.
